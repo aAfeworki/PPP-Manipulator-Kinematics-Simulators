@@ -1,0 +1,90 @@
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.widgets import Slider
+from mpl_toolkits.mplot3d import Axes3D
+
+# ====== Robot Parameters  ======
+L_black = 10.0  # base fixed depth rail along Z
+L_green = 10.0  # fixed rail along Y (slides on black)
+L_blue  = 10.0  # fixed rail along X (slides on green)
+
+# ====== Forward Kinematics (PPP Robot) ======
+def fk(q_black, q_green, q_blue):
+    """
+    q_black: prismatic joint along Z (black base)
+    q_green: prismatic joint along Y (green rail sliding on black)
+    q_blue : prismatic joint along X (blue rail sliding on green)
+    Returns end-effector position (x, y, z).
+    """
+    x = q_blue
+    y = q_green
+    z = q_black
+    return x, y, z
+
+# ====== Initial Joint Values ======
+q_black0 = 5.0
+q_green0 = 5.0
+q_blue0  = 5.0
+
+# ====== Setup Figure ======
+fig = plt.figure(figsize=(7,7))
+ax = fig.add_subplot(111, projection='3d')
+plt.subplots_adjust(left=0.1, bottom=0.25)  # leave room for sliders
+
+ax.set_xlim(-2, L_blue+2)
+ax.set_ylim(-2, L_green+2)
+ax.set_zlim(-2, L_black+2)
+ax.set_xlabel("X (Blue rail)")
+ax.set_ylabel("Y (Green rail)")
+ax.set_zlabel("Z (Black base)")
+ax.set_title("PPP Robot - Forward Kinematics with Sliders")
+ax.view_init(elev=20, azim=-60)
+
+# Fixed base rail (black)
+ax.plot([0,0], [0,0], [0,L_black], 'k-', lw=3)
+
+# Moving rails and end-effector
+green_link, = ax.plot([], [], [], 'g-', lw=3)
+blue_link,  = ax.plot([], [], [], 'b-', lw=3)
+end_eff,    = ax.plot([], [], [], 'ro', markersize=8)
+
+# Info text
+info_text = ax.text2D(0.02,0.95,'', transform=ax.transAxes,
+                      bbox=dict(boxstyle="round", facecolor="wheat", alpha=0.7))
+
+# ====== Update Plot ======
+def update_plot(qb, qg, qbl):
+    x, y, z = fk(qb, qg, qbl)
+
+    # Green rail (Y) at Z=qb
+    green_link.set_data_3d([0,0], [0,L_green], [qb,qb])
+    # Blue rail (X) at Y=qg, Z=qb
+    blue_link.set_data_3d([0,L_blue], [qg,qg], [qb,qb])
+    # End effector
+    end_eff.set_data_3d([x],[y],[z])
+    # Info
+    info_text.set_text(
+        f"q_black(Z)={qb:.2f}, q_green(Y)={qg:.2f}, q_blue(X)={qbl:.2f}\n"
+        f"End Effector=({x:.2f}, {y:.2f}, {z:.2f})"
+    )
+    fig.canvas.draw_idle()
+
+update_plot(q_black0, q_green0, q_blue0)
+
+# ====== Sliders ======
+ax_qb  = plt.axes([0.2, 0.15, 0.65, 0.03])  # black (Z)
+ax_qg  = plt.axes([0.2, 0.1,  0.65, 0.03])  # green (Y)
+ax_qbl = plt.axes([0.2, 0.05, 0.65, 0.03])  # blue (X)
+
+slider_qb  = Slider(ax_qb,  'q_black (Z)', 0.0, L_black, valinit=q_black0)
+slider_qg  = Slider(ax_qg,  'q_green (Y)', 0.0, L_green, valinit=q_green0)
+slider_qbl = Slider(ax_qbl, 'q_blue (X)',  0.0, L_blue,  valinit=q_blue0)
+
+def slider_update(val):
+    update_plot(slider_qb.val, slider_qg.val, slider_qbl.val)
+
+slider_qb.on_changed(slider_update)
+slider_qg.on_changed(slider_update)
+slider_qbl.on_changed(slider_update)
+
+plt.show()

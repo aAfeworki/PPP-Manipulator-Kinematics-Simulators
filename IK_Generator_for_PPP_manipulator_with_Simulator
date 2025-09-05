@@ -1,0 +1,157 @@
+import numpy as np
+import tkinter as tk
+from tkinter import filedialog, messagebox
+import pandas as pd
+import matplotlib.pyplot as plt
+import matplotlib.animation as animation
+from mpl_toolkits.mplot3d import Axes3D
+
+# ====== Robot Parameters ======
+L_black = 10.0  # base fixed depth link along Z
+L_green = 10.0   # fixed vertical link along Y (slides on black)
+L_blue = 10.0    # fixed horizontal link along X (slides on green)
+
+# ====== Inverse Kinematics for PPP Robot ======
+def ik(x, y, z):
+    """
+    x: movement along horizontal blue link
+    y: vertical position along green link
+    z: sliding position along black depth link
+    """
+    q_black = z
+    q_green = y
+    q_blue = x
+    return q_black, q_green, q_blue
+
+# ====== Run IK and Save Output ======
+def run_ik():
+    try:
+        x_expr = x_entry.get()
+        y_expr = y_entry.get()
+        z_expr = z_entry.get()
+        t_end = float(t_entry.get())
+        steps = int(steps_entry.get())
+
+        t = np.linspace(0, t_end, steps)
+        x_vals = [eval(x_expr, {"t": val, "np": np}) for val in t]
+        y_vals = [eval(y_expr, {"t": val, "np": np}) for val in t]
+        z_vals = [eval(z_expr, {"t": val, "np": np}) for val in t]
+
+        q_blacks, q_greens, q_blues = [], [], []
+        for x, y, z in zip(x_vals, y_vals, z_vals):
+            qb, qg, qbl = ik(x, y, z)
+            q_blacks.append(qb)
+            q_greens.append(qg)
+            q_blues.append(qbl)
+
+        data = {"time": t, "black (depth)": q_blacks,
+                "green (vert)": q_greens, "blue (horz)": q_blues}
+        df = pd.DataFrame(data)
+        file_path = filedialog.asksaveasfilename(defaultextension=".csv",
+                                                 filetypes=[("CSV files", "*.csv")])
+        if file_path:
+            df.to_csv(file_path, index=False)
+            messagebox.showinfo("Success", f"File saved as {file_path}")
+
+        simulate(q_blacks, q_greens, q_blues)
+
+    except Exception as e:
+        messagebox.showerror("Error", str(e))
+
+# ====== Simulator ======
+def simulate(q_blacks, q_greens, q_blues):
+    fig = plt.figure()
+    ax = fig.add_subplot(111, projection='3d')
+    ax.set_xlim(-2, L_blue + 2)
+    ax.set_ylim(-2, L_green + 2)
+    ax.set_zlim(-2, L_black + 2)
+    ax.set_xlabel('X (Blue link)')
+    ax.set_ylabel('Y (Green link)')
+    ax.set_zlabel('Z (Black base)')
+    ax.set_title("PPP Robot Simulator (Fixed Link Lengths)")
+
+    # Black fixed base along Z-axis at X=0, Y=0
+    ax.plot([0,0],[0,0],[0,L_black],'k-', lw=3)
+
+    # Green vertical link (slides along black base)
+    green_link, = ax.plot([], [], [], 'g-', lw=3)
+
+    # Blue horizontal link (slides along green link)
+    blue_link, = ax.plot([], [], [], 'b-', lw=3)
+
+    # End-effector
+    end_eff, = ax.plot([], [], [], 'ro', markersize=6)
+
+    # Trace path
+    trace, = ax.plot([], [], [], 'r--', lw=1)
+
+    info_text = ax.text2D(0.02,0.95,'', transform=ax.transAxes, fontsize=10,
+                          verticalalignment='top', bbox=dict(boxstyle="round", facecolor="wheat", alpha=0.7))
+
+    x_hist, y_hist, z_hist = [], [], []
+
+    def update(i):
+        qb = q_blacks[i]  # position along black
+        qg = q_greens[i]  # position along green
+        qbl = q_blues[i]   # position along blue
+
+        # Green link: vertical along Y at X=0, Z=qb
+        green_link.set_data([0,0],[0,L_green])
+        green_link.set_3d_properties([qb, qb])
+
+        # Blue link: horizontal along X at Y=qg, Z=qb
+        blue_link.set_data([0,L_blue],[qg,qg])
+        blue_link.set_3d_properties([qb,qb])
+
+        # End-effector along blue link at x=qbl
+        end_eff.set_data([qbl],[qg])
+        end_eff.set_3d_properties([qb])
+
+        # Trace path
+        x_hist.append(qbl)
+        y_hist.append(qg)
+        z_hist.append(qb)
+        trace.set_data(x_hist, y_hist)
+        trace.set_3d_properties(z_hist)
+
+        info_text.set_text(f"Step: {i+1}\nBlack Z={qb:.2f}\nGreen Y={qg:.2f}\nBlue X={qbl:.2f}")
+
+        return green_link, blue_link, end_eff, trace, info_text
+
+    ani = animation.FuncAnimation(fig, update, frames=len(q_blacks),
+                                  interval=100, blit=False, repeat=False)
+    plt.show()
+
+# ====== GUI ======
+root = tk.Tk()
+root.title("PPP Robot Simulator with Fixed Links")
+
+tk.Label(root,text="x(t) along blue link:").grid(row=0,column=0,sticky="w")
+x_entry = tk.Entry(root,width=40)
+x_entry.insert(0,"5 + 5*np.cos(0.6*t)*np.cos(t)")
+x_entry.grid(row=0,column=1)
+
+tk.Label(root,text="y(t) along green link:").grid(row=1,column=0,sticky="w")
+y_entry = tk.Entry(root,width=40)
+y_entry.insert(0,"5 + 5*np.cos(0.6*t)*np.sin(t)")
+y_entry.grid(row=1,column=1)
+
+tk.Label(root,text="z(t) along black base:").grid(row=2,column=0,sticky="w")
+z_entry = tk.Entry(root,width=40)
+z_entry.insert(0,"5 + 2*np.sin(0.5*t)")
+z_entry.grid(row=2,column=1)
+
+tk.Label(root,text="Simulation time (t_end):").grid(row=3,column=0,sticky="w")
+t_entry = tk.Entry(root,width=20)
+t_entry.insert(0,"15.8")
+t_entry.grid(row=3,column=1,sticky="w")
+
+tk.Label(root,text="Steps:").grid(row=4,column=0,sticky="w")
+steps_entry = tk.Entry(root,width=20)
+steps_entry.insert(0,"200")
+steps_entry.grid(row=4,column=1,sticky="w")
+
+run_button = tk.Button(root,text="Generate IK + Simulate", command=run_ik)
+run_button.grid(row=5,column=0,columnspan=2,pady=10)
+
+root.mainloop()

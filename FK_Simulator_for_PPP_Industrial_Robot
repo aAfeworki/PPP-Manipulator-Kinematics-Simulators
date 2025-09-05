@@ -1,0 +1,209 @@
+import numpy as np
+import matplotlib
+matplotlib.use("TkAgg")  # embed matplotlib in Tkinter
+import matplotlib.pyplot as plt
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+import matplotlib.animation as animation
+from mpl_toolkits.mplot3d import Axes3D
+import tkinter as tk
+from tkinter import scrolledtext, messagebox
+
+# ====== Robot Parameters  ======
+L_black = 10.0  # base fixed depth rail along Z
+L_green = 10.0  # fixed rail along Y (slides on black)
+L_blue  = 10.0  # fixed rail along X (slides on green)
+
+# ====== Forward Kinematics (PPP Robot) ======
+def fk(q_black, q_green, q_blue):
+    """
+    q_black: prismatic joint along Z (black base)
+    q_green: prismatic joint along Y (green rail sliding on black)
+    q_blue : prismatic joint along X (blue rail sliding on green)
+    Returns end-effector position (x, y, z).
+    """
+    x = q_blue
+    y = q_green
+    z = q_black
+    return x, y, z
+
+# ====== Globals for animation state ======
+ani = None
+is_paused = False
+frame_index = 0
+
+times, q_black_list, q_green_list, q_blue_list = [], [], [], []
+x_hist, y_hist, z_hist = [], [], []
+
+# ====== Animate function ======
+def animate(_):
+    global frame_index
+
+    if is_paused or frame_index >= len(q_black_list):
+        return green_link, blue_link, end_eff, trace, info_text
+
+    qb = q_black_list[frame_index]
+    qg = q_green_list[frame_index]
+    qbl = q_blue_list[frame_index]
+
+    # FK: end-effector at (x, y, z) = (q_blue, q_green, q_black)
+    x, y, z = fk(qb, qg, qbl)
+
+    # --- Update moving rails and end-effector ---
+    # Green rail: along Y at X=0, Z=qb (slides up/down black base)
+    green_link.set_data_3d([0, 0], [0, L_green], [qb, qb])
+
+    # Blue rail: along X at Y=qg, Z=qb (slides along green rail)
+    blue_link.set_data_3d([0, L_blue], [qg, qg], [qb, qb])
+
+    # End-effector: at (x, y, z)
+    end_eff.set_data_3d([x], [y], [z])
+
+    # Trace
+    x_hist.append(x)
+    y_hist.append(y)
+    z_hist.append(z)
+    trace.set_data_3d(x_hist, y_hist, z_hist)
+
+    # Info box
+    info_text.set_text(
+        f"t = {times[frame_index]:.2f}\n"
+        f"q_black(Z) = {qb:.2f}\nq_green(Y) = {qg:.2f}\nq_blue(X) = {qbl:.2f}\n"
+        f"EE = ({x:.2f}, {y:.2f}, {z:.2f})"
+    )
+
+    # Highlight current line in the text box
+    text_box.tag_remove("highlight", "1.0", tk.END)
+    line_number = f"{frame_index+1}.0"
+    text_box.tag_add("highlight", line_number, f"{line_number} lineend")
+    text_box.tag_config("highlight", background="yellow", foreground="black")
+    text_box.see(line_number)
+
+    frame_index += 1
+    return green_link, blue_link, end_eff, trace, info_text
+
+# ====== Run Trajectory ======
+def run_trajectory():
+    global ani, times, q_black_list, q_green_list, q_blue_list
+    global x_hist, y_hist, z_hist, frame_index, is_paused
+
+    raw_text = text_box.get("1.0", tk.END).strip()
+    if not raw_text:
+        messagebox.showwarning("Warning", "No data pasted!")
+        return
+
+    # Parse pasted data lines: t, q_black(Z), q_green(Y), q_blue(X)
+    lines = raw_text.splitlines()
+    times, q_black_list, q_green_list, q_blue_list = [], [], [], []
+    for line in lines:
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) >= 4:
+            try:
+                t   = float(parts[0])
+                qb  = float(parts[1])
+                qg  = float(parts[2])
+                qbl = float(parts[3])
+                times.append(t)
+                # Optionally clamp to rail lengths to avoid going off-rail
+                q_black_list.append(max(0.0, min(L_black, qb)))
+                q_green_list.append(max(0.0, min(L_green, qg)))
+                q_blue_list.append(max(0.0, min(L_blue,  qbl)))
+            except ValueError:
+                continue
+
+    if not q_black_list:
+        messagebox.showerror("Error", "Invalid data format!\n"
+                              "Expected lines like: t,q_black(Z),q_green(Y),q_blue(X)")
+        return
+
+    # Reset state
+    x_hist, y_hist, z_hist = [], [], []
+    frame_index = 0
+    is_paused = False
+    pause_btn.config(text="Pause")
+    text_box.tag_remove("highlight", "1.0", tk.END)
+
+    # Clear previous animation
+    if ani:
+        ani.event_source.stop()
+
+    # Create animation
+    # Note: blit=False is safer with 3D artists
+    ani = animation.FuncAnimation(
+        fig, animate,
+        frames=len(q_black_list),
+        interval=200,
+        blit=False,
+        repeat=True,
+        cache_frame_data=False
+    )
+    canvas.draw()
+
+# ====== Pause/Resume ======
+def toggle_pause():
+    global is_paused
+    is_paused = not is_paused
+    pause_btn.config(text="Resume" if is_paused else "Pause")
+
+# ====== Tkinter GUI ======
+root = tk.Tk()
+root.title("PPP Robot - Forward Kinematics Simulator (3D)")
+
+# Layout: left text box, right 3D plot
+frame = tk.Frame(root)
+frame.pack(fill="both", expand=True)
+
+# Textbox for trajectory
+text_box = scrolledtext.ScrolledText(frame, width=38, height=22, wrap=tk.WORD)
+text_box.pack(side="left", fill="y", padx=6, pady=6)
+
+example_text = (
+    "0,  2, 3, 1\n"
+    "0.5,3, 5, 4\n"
+    "1.0,6, 7, 8\n"
+    "1.5,8, 9,10\n"
+    "2.0,5, 2, 9\n"
+)
+text_box.insert(tk.END, example_text)
+
+# Matplotlib 3D Figure
+fig = plt.figure(figsize=(6,6))
+ax = fig.add_subplot(111, projection='3d')
+ax.set_xlim(-2, L_blue + 2)    # X (blue)
+ax.set_ylim(-2, L_green + 2)   # Y (green)
+ax.set_zlim(-2, L_black + 2)   # Z (black)
+ax.set_xlabel('X (Blue rail)')
+ax.set_ylabel('Y (Green rail)')
+ax.set_zlabel('Z (Black base)')
+ax.set_title("PPP Robot - FK Animation (Fixed Rail Lengths)")
+ax.view_init(elev=20, azim=-60)  # pleasant default view
+
+# Fixed base (black) along Z at X=0, Y=0
+ax.plot([0, 0], [0, 0], [0, L_black], 'k-', lw=3)
+
+# Moving rails and end-effector
+green_link, = ax.plot([], [], [], 'g-', lw=3)  # green rail along Y at Z=qb
+blue_link,  = ax.plot([], [], [], 'b-', lw=3)  # blue rail along X at Y=qg, Z=qb
+end_eff,    = ax.plot([], [], [], 'ro', markersize=6)
+trace,      = ax.plot([], [], [], 'r--', lw=1)
+
+# Info text (2D overlay)
+info_text = ax.text2D(
+    0.02, 0.96, '',
+    transform=ax.transAxes, fontsize=10, va='top',
+    bbox=dict(boxstyle="round", facecolor="wheat", alpha=0.75)
+)
+
+canvas = FigureCanvasTkAgg(fig, master=frame)
+canvas.get_tk_widget().pack(side="right", fill="both", expand=True)
+
+# Control buttons
+button_frame = tk.Frame(root)
+button_frame.pack(pady=6)
+
+run_btn = tk.Button(button_frame, text="Run Trajectory", command=run_trajectory)
+run_btn.pack(side="left", padx=6)
+
+pause_btn = tk.Button(button_frame, text="Pause", command=toggle_pause)
+pause_btn.pack(side="left", padx=6)
+
+root.mainloop()
